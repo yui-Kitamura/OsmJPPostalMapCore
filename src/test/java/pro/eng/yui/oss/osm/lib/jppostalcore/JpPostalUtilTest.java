@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,6 +43,14 @@ class JpPostalUtilTest {
     void isHolidayNoSupportForLastYear(){
         LocalDate date = LocalDate.of(LocalDate.now().getYear()-1, 1,1);
         assertFalse(JpPostalUtil.isHoliday(date));
+    }
+
+    @Test
+    void parsesHolidayMasterForCurrentAndFutureYears() {
+        var holidays = JpPostalUtil.parseHolidayDates(
+                "{\"2026-01-01\":\"元日\",\"2027-01-01\":\"元日\",\"invalid\":\"invalid\"}", 2027);
+
+        assertEquals(Set.of(LocalDate.of(2027, 1, 1)), holidays);
     }
     
     /* 曜日取得 */
