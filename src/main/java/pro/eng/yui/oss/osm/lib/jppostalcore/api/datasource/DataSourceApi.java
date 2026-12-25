@@ -17,6 +17,9 @@ public interface DataSourceApi {
     
     @GET("master/cityAndSuburb.json")
     Call<ResponseBody> masterCitySuburbJson();
+
+    @GET("master/holidays.json")
+    Call<ResponseBody> masterHolidaysJson();
     
     @GET("data/officeList.json")
     Call<ResponseBody> dataPostOffice();

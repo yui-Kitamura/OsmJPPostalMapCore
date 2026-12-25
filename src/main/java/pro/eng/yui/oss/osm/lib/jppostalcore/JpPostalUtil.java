@@ -21,18 +21,16 @@ import retrofit2.converter.gson.GsonConverterFactory;
 import retrofit2.converter.scalars.ScalarsConverterFactory;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import retrofit2.http.GET;
 import retrofit2.http.Path;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -60,9 +58,6 @@ public class JpPostalUtil {
             buildInfo.load(is);
         } catch (IOException ignore) {
         }
-
-        /* 祝日情報CSV 取得&パース (非同期実行) */
-        CompletableFuture.runAsync(JpPostalUtil::loadHolidays);
 
         /* OverpassAPI */
         OkHttpClient client = new OkHttpClient.Builder()
@@ -121,6 +116,9 @@ public class JpPostalUtil {
                 .addConverterFactory(GsonConverterFactory.create())
                 .build();
         dataSourceApi = dataRetrofit.create(DataSourceApi.class);
+
+        /* 祝日情報をDataSourceから取得&パース (非同期実行) */
+        CompletableFuture.runAsync(JpPostalUtil::loadHolidays);
     }
     
     private JpPostalUtil(){ /* this is a util class */ }
@@ -128,41 +126,40 @@ public class JpPostalUtil {
     private static void loadHolidays() {
         int currentYear = LocalDate.now(JST).getYear();
         try {
-            URL url = URI.create("https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv").toURL();
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod("GET");
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(connection.getInputStream(), "Shift_JIS"))) {
-                String line;
-                boolean isHeader = true;
-                while ((line = reader.readLine()) != null) {
-                    if (isHeader) {
-                        isHeader = false;
-                        continue;
-                    }
-                    String[] cols = line.split(",");
-                    if (cols.length > 0) {
-                        String dateStr = cols[0].trim();
-                        try {
-                            // CSV format: yyyy/M/d (e.g., 1955/1/1)
-                            String[] parts = dateStr.split("/");
-                            if (parts.length == 3) {
-                                int y = Integer.parseInt(parts[0]);
-                                if (y < currentYear) {
-                                    continue; /* 過去年は切り捨て */
-                                }
-                                int m = Integer.parseInt(parts[1]);
-                                int d = Integer.parseInt(parts[2]);
-                                HOLIDAYS.add(LocalDate.of(y, m, d));
-                            }
-                        } catch (Exception ignore) {
+            Response<ResponseBody> response = dataSourceApi.masterHolidaysJson().execute();
+            if (response.isSuccessful() && response.body() != null) {
+                try (ResponseBody body = response.body()) {
+                    Set<LocalDate> holidays = parseHolidayDates(body.string(), currentYear);
+                    if (!holidays.isEmpty()) {
+                        synchronized (HOLIDAYS) {
+                            HOLIDAYS.clear();
+                            HOLIDAYS.addAll(holidays);
                         }
                     }
                 }
             }
         } catch (Exception ignore) {
+        } finally {
+            holidaysLoaded.set(true);
         }
-        holidaysLoaded.set(true);
+    }
+
+    static Set<LocalDate> parseHolidayDates(String json, int currentYear) {
+        JsonElement root = JsonParser.parseString(json);
+        if (!root.isJsonObject()) {
+            return Collections.emptySet();
+        }
+        Set<LocalDate> holidays = new HashSet<>();
+        for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject().entrySet()) {
+            try {
+                LocalDate date = LocalDate.parse(entry.getKey());
+                if (date.getYear() >= currentYear) {
+                    holidays.add(date);
+                }
+            } catch (DateTimeParseException ignore) {
+            }
+        }
+        return holidays;
     }
 
     /** 祝日データのロードが完了しているかを返します */
